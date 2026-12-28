@@ -21,13 +21,18 @@ REGION = os.getenv("AWS_REGION", "ap-south-1")
 MODEL_ID = os.getenv("BEDROCK_MODEL_ID", "anthropic.claude-3-5-haiku-20241022-v1:0")
 
 
+def _recent_metric_values(history: list, count: int) -> list:
+    """Last readings of whichever metric this scenario tracks (kW, ms, minutes, %)."""
+    return [round(reading[reading["metric_key"]], 1) for reading in history[-count:]]
+
+
 def declare_incident(session_id: str, history: list, events: list) -> dict:
     """
     Called when 3+ consecutive pauses are detected.
     Haiku assesses the full situation and classifies the incident.
     """
-    paused_events = [e for e in events if e["action_taken"] == "paused"]
-    recent_rates = [round(h["charge_rate"], 1) for h in history[-6:]]
+    paused_events = [e for e in events if e.get("action_taken") == "paused"]
+    recent_rates = _recent_metric_values(history, 6)
     estimated_impact = round(len(paused_events) * 5.0, 2)
 
     try:
@@ -52,13 +57,14 @@ def resolve_incident(session_id: str, history: list, incident_start_time: str) -
     """
     Called when charging recovers after a declared incident.
     """
-    recent_rates = [round(h["charge_rate"], 1) for h in history[-3:]]
+    recent_rates = _recent_metric_values(history, 3)
+    unit = history[-1]["unit"] if history else ""
     return {
         "type": "incident_resolved",
         "session_id": session_id,
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "message": (
-            f"Charge rate recovered to {recent_rates[-1] if recent_rates else '?'} kW. "
+            f"Service recovered to {recent_rates[-1] if recent_rates else '?'} {unit}. "
             "Resuming full payment. Incident has been logged for settlement."
         ),
         "recovery_rate_kw": recent_rates[-1] if recent_rates else None,

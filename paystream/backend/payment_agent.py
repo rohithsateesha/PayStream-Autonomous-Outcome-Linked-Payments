@@ -21,6 +21,10 @@ load_dotenv()
 REGION = os.getenv("AWS_REGION", "ap-south-1")
 MODEL_ID = os.getenv("BEDROCK_MODEL_ID", "anthropic.claude-3-5-haiku-20241022-v1:0")
 
+# The agent answers with a command ("pause"). The rest of the app (dashboard,
+# incidents, settlement) reads the recorded result ("paused").
+ACTION_TO_STATUS = {"charge": "charged", "pause": "paused", "reduce": "reduced"}
+
 AGENT_SYSTEM = """You are an autonomous payment agent enforcing outcome-linked payment contracts in real-time.
 You receive the merchant's rule and recent telemetry readings.
 Decide what payment action to take for THIS interval.
@@ -102,7 +106,7 @@ def evaluate_telemetry(
         "unit": unit,
         # charge_rate kept as fallback for backward compat (EV scenario value or generic)
         "charge_rate": telemetry.get("charge_rate", metric_value),
-        "action_taken": action,
+        "action_taken": ACTION_TO_STATUS.get(action, "charged"),
         "amount_charged": amount,
         "reason": reason,
         "payment_result": pay_result,
@@ -132,8 +136,9 @@ def _fallback_evaluate(rule_text: str, telemetry: dict) -> dict:
     metric_value = telemetry.get(metric_key, 0)
     unit = telemetry.get("unit", "kW")
 
-    # Extract threshold number from rule text
-    m = re.search(r"(\d+(?:\.\d+)?)", lower)
+    # Extract the threshold, skipping the "reduce payment by 30%" part so 30 isn't read as the limit
+    rule_without_reduction = re.sub(r"reduce\s+(?:payment\s+)?(?:by\s+)?\d+%", "", lower)
+    m = re.search(r"(\d+(?:\.\d+)?)", rule_without_reduction)
     threshold = float(m.group(1)) if m else 20.0
 
     # Detect direction: latency/delivery time are bad when HIGH
